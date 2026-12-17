@@ -151,6 +151,8 @@ for f in agents:
             errors.append('%s: unknown tool %s' % (f, t))
         elif t in WORKTREE_TOOLS and f != 'orchestrator.md':
             errors.append('%s: %s is orchestrator-only' % (f, t))
+    if f != 'orchestrator.md' and any(t.split('(')[0].strip() in ('Agent', 'Task') for t in listed):
+        errors.append('%s: Agent tool is orchestrator-only (subagents must not spawn subagents)' % f)
     if f == 'orchestrator.md':
         have = [x.strip() for x in str(d.get('tools', '')).split(',')]
         for t in sorted(WORKTREE_TOOLS):

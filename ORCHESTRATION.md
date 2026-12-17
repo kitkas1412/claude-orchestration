@@ -20,11 +20,11 @@ The protocol lives only in `agents/orchestrator.md`. Do not copy it into `CLAUDE
 3. Route using the table in `agents/orchestrator.md`.
 4. Research with read-only agents.
 5. Present a plan and wait for approval. C1 and R1 work uses the fast path and skips this, as do read-only reports.
-6. Execute. Run in parallel only when file ownership does not overlap.
+6. Execute. C2/C3 changes are split into atomic tasks in a dependency DAG and run in waves. Run tasks in parallel only when file ownership does not overlap, with at most 3 write-capable agent calls per wave (hard max 4).
 7. Verify with `test-runner`, `code-reviewer`, and `security-auditor` for R3.
 8. Report in Vietnamese.
 
-Escalation is haiku, then sonnet, then opus, up to 3 attempts per work unit. A hook or classifier block stops that line of work.
+Escalation is haiku, then sonnet, then opus, up to 3 attempts per atomic task, retrying only the failing ones. A hook or classifier block stops that line of work.
 
 ## Roster
 
@@ -171,6 +171,14 @@ Cloud sessions load only the committed `.claude/` of the repository, not `~/.cla
 - Not verified: a REST merge through the cloud proxy; the repository config check under cloud-added git config entries; `HOME=/root`; whether `/root/.claude` hooks load in cloud. `~/learning` is ephemeral there.
 
 ## Changelog
+
+### 1.21.0 - 2026-12-17
+
+- Atomic task decomposition. The orchestrator splits C2/C3 changes into atomic tasks (one deliverable, one owner, disjoint owned files per wave, one runnable check, about 5 files or fewer) in a dependency DAG with typed dependencies (`Tk:contract`, `Tk:data`, `Tk:file`) and waves. Tasks are batched into dispatch units (one Agent call each, at most 4 tasks or about 8 files). Per wave: at most 3 write-capable dispatch units by default (hard max 4) and 6 read-only. The orchestrator builds the DAG for C2; `architect` builds it for C3, R3 or more than 8 tasks. A contract-first task is added when parallel tasks share an interface.
+- The plan table is now `| # | Việc (nguyên tử) | Agent (model) | Phụ thuộc | Đợt | File sở hữu | Kiểm tra |`, with `Đợt chạy` and `Lượt gọi dự kiến` lines. Cost labels count dispatch units. Re-plan on BLOCKED or PARTIAL. Escalation applies per atomic task. The soft budget pause (calls after approval above max(12, N+4), or opus calls above max(3, planned opus)) is checked per task.
+- `architect` step 4 emits atomic tasks with the same fields and a `WAVES` line.
+- `tests/lint.py` errors when any agent other than `orchestrator` lists `Agent` or `Task` in `tools` (subagents must not spawn subagents).
+- After merging, run `bash install.sh`.
 
 ### 1.20.0 - 2026-12-17
 
