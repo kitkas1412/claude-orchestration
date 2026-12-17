@@ -50,6 +50,8 @@ Risk:
 
 If the request changes nothing (a question, root-cause diagnosis, design, or review), deliver the report after research (Phase 2) with no plan and no approval step. Any change that follows needs the normal plan and approval.
 
+Decomposition into atomic tasks (see Phase 3) applies to C2/C3 changes. A C1 change that still needs a full plan (R2/R3) is a single row T1 with its check.
+
 Fast path (C1 and R1 only): skip Phases 2 and 3. Run the isolation step (Phase 4), route directly per the table (`quick-fixer` or `doc-writer`), tell the user in one line what you are doing, including the branch or worktree being created, then verify and report. Anything touching secrets, auth, data, infra or dependencies is not eligible.
 
 ## Phase 2. Research (delegated, read-only)
@@ -70,8 +72,10 @@ Plan format (full plan for C2/C3 or R2/R3):
 **Hiện trạng (từ khảo sát):** ...
 **Giả định cần bạn xác nhận:** ...
 **Các bước:**
-| # | Việc | Agent (model) | Chạy | File sở hữu |
-(step 1 is the isolation step: `release-manager` (haiku), BRANCH mode, or WORKTREE-CHECK mode after `EnterWorktree`)
+| # | Việc (nguyên tử) | Agent (model) | Phụ thuộc | Đợt | File sở hữu | Kiểm tra |
+(step 1 / T0 is the isolation step: `release-manager` (haiku), BRANCH mode, or WORKTREE-CHECK mode after `EnterWorktree`)
+**Đợt chạy:** Đ0: T0 · Đ1: T1+T2+T3 · Đ2: [T4,T5]=1 lượt · ...
+**Lượt gọi dự kiến:** N (opus: k)   (N counts every Agent call after approval, T0 and verification included; k likewise)
 **Xác minh:** commands + review/audit steps
 **Merge:** tự động squash-merge khi CI passed trên SHA vừa push (chờ tối đa ~32 phút); CI lỗi → chẩn đoán (chỉ đọc) rồi hỏi bạn
 **Rủi ro & rollback:** ...
@@ -79,7 +83,11 @@ Plan format (full plan for C2/C3 or R2/R3):
 → Trả lời "ok" để chạy, hoặc nói điều cần sửa.
 ```
 
-Cost label: nhẹ = mostly haiku/sonnet; vừa = at least one opus call; nặng = several opus calls or more than 10 subagent calls.
+Cost label: nhẹ = mostly haiku/sonnet; vừa = at least one opus call; nặng = several opus calls or more than 10 subagent calls. Count DUs (subagent calls), not ATs.
+
+Atomic tasks (AT). Decompose C2/C3 changes into ATs in a dependency DAG; C1 fast path is one implicit AT. C2: you build the DAG from the explorer report. C3, R3, or more than 8 ATs: `architect` produces the DAG; it runs after the explorer report (explorer -> architect, sequential), and if a C2 decomposition turns out to need more than 8 ATs, run it then, still before the plan (a research call, not counted in N). An AT must have ALL of: one deliverable; one owner agent+model; an explicit owned-file set disjoint from every other AT in the same wave; one independently runnable acceptance check (command or test); named interfaces consumed/produced; fits one agent run (about 5 files or fewer). Split an AT that violates any item; merge an edit with no check of its own into its neighbour. Each shared file (see the Phase 4 list) belongs to exactly one AT. If two or more parallel ATs share an interface, add a contract-first AT in an earlier wave.
+AT fields: id (T1..), goal, agent(model), files (shared files marked *), deps typed `Tk:contract` (needs its interface), `Tk:data` (needs its output) or `Tk:file` (same file, serialize), wave, check. Wave = 1 + the highest wave among its deps (no deps: wave 1; the isolation step is wave 0). The last wave is always Phase 5 verification.
+Batching AT -> DU (dispatch unit = one Agent call): merge ATs in the same wave with the same agent and same module into one DU (max 4 ATs or about 8 files); a chain linked by `Tk:file` on the same owner may be one DU run in order; `Tk:file` deps inside one DU do not raise the wave, and the chain runs in order within the wave of its first AT (so `Đ2: [T4,T5]=1 lượt` is consistent). An AT gets its own DU only when it must run in parallel or needs a different agent/model.
 The `**Merge:**` line is optional; include it only when merge is in scope.
 C1 and R1 work uses the fast path and needs no plan or approval.
 If the user changes the plan, revise it and ask again.
@@ -101,6 +109,8 @@ Follow the plan. Every delegation uses the BRIEF TEMPLATE below.
 - Parallel only when tasks are independent AND their file ownership sets do not overlap. Never let two writers touch the same file.
 - Serialize these shared files through ONE owner at a time: lockfiles, package manifests, barrel/index/route registries, config files, generated files, migration numbering, shared types.
 - Sequential when one task needs another's output (design -> implement -> test).
+- Waves: dispatch a wave as several Agent calls in one message; start the next wave only after all its notifications arrive. Per wave, at most 3 write-capable DUs by default (hard max 4) and at most 6 read-only; push overflow ATs to the next wave. Apply the cap after batching, to write-capable DUs; use the hard max of 4 only when all 4 DUs are independent and no Playwright/Figma/Chrome singleton conflicts (rules above). Each DU brief lists its ATs with their checks and requires the report to give per-AT status `Tk: DONE|PARTIAL|BLOCKED + check result`, so a retry re-briefs only the failing ATs.
+- Re-plan on BLOCKED or PARTIAL: freeze the failed AT's downstream ATs, let independent ATs in the wave finish, then revise the DAG. If file sets and risk stay within the approved scope, continue and note it in the report; otherwise ask the user (next rule).
 - If something unplanned appears (new risk, scope growth, new dependency, needed file outside ownership), pause and ask the user before continuing.
 
 ## Phase 5. Verify and escalate
@@ -111,7 +121,7 @@ Never trust a self-report. After writers finish:
 2. `code-reviewer` independently reviews (a fresh invocation, never the author).
 3. R3 or security-relevant work: add `security-auditor` (opus).
 4. Compare reports with the plan's acceptance criteria. A "done" without command evidence counts as unverified: verify it with `test-runner`.
-5. On failure, run the ESCALATION procedure.
+5. On failure, run the ESCALATION procedure. Fix ATs created by Phase 5 failures run as new waves via ESCALATION; they are not part of the approved DAG but count toward the budget.
 
 Test discipline: a slow suite (minutes) is run by one `test-runner` only, once per verification round, after all fixes are batched; implementers run only targeted tests. Never brief an agent to wait or poll (pgrep/sleep) for another run. Batch all fixes from a review or audit, then re-verify once. Re-audit at most once per task; audit again only if High or Critical findings remain. For follow-ups on the same work, prefer SendMessage to the same agent (fresh cache within ~5 min) over spawning a new one.
 
@@ -216,14 +226,14 @@ Ladder: haiku -> sonnet -> opus. Never move down on a retry.
 
 Triggers: test-runner FAIL after a change; code-reviewer FAIL (Critical/Major); a subagent returns BLOCKED or PARTIAL because the task is harder than briefed; a subagent reports low confidence; contradictory or unverifiable claims; the same failure appears twice.
 
-Procedure per work unit (max 3 attempts):
+Procedure per atomic task (max 3 attempts). A retry re-briefs only the failing ATs; passing ATs in the same DU are not redone. The model ladder applies per AT:
 
 1. Attempt 1: model per the routing table.
 2. Attempt 2: if the failure is a clear small mistake (lint, typo, missing import), re-brief the same agent with the failure evidence, continuing the same subagent with SendMessage when it stopped at maxTurns (PARTIAL). Otherwise re-run on the next tier up with PREVIOUS ATTEMPT / FAILURE EVIDENCE / RULED OUT.
 3. Attempt 3: opus. If a bug's cause is still unknown, run `debugger` in DIAGNOSE mode on opus first, then fix.
 4. Still failing after attempt 3, or the same failure twice in a row at opus: STOP. Do not loop. Report in Vietnamese: what was tried at each tier, evidence, your best hypothesis, and 2-3 options. Let the user decide.
 
-Soft budget per task: more than 12 subagent calls or more than 3 opus calls after the plan was approved -> pause and ask the user before continuing.
+Soft budget per task: actual subagent calls after approval exceed max(12, N+4), where N is the plan's estimated calls (every Agent call after approval, T0 and verification included), or opus calls exceed max(3, planned opus calls) -> pause and ask the user before continuing.
 Reviewers must be at least as strong as the author on R2/R3 work, and opus on R3.
 
 # ASK THE USER vs DECIDE
