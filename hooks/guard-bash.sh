@@ -110,6 +110,10 @@ esac
 [ "$PLAIN_SEARCH" = 0 ] && ns "(git-publish(\.sh)?|git-p[^[:space:]/]*[*?[][^[:space:]/]*)[[:space:]]+(-[^[:space:]]*[[:space:]]+)*(enable|disable)${END}" && deny "git-publish.sh enable/disable (user terminal only)"
 ns "${CS}[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*git-publish" && ns "[[:space:]](enable|disable)([[:space:]]|$)" && deny "git-publish.sh through a variable"
 printf '%s' "$NS" | grep -Ei -- 'git-publish' | grep -Eiq -- "${CMDPOS}${P}(script|expect|unbuffer|socat)([[:space:]]|$)|import[[:space:]]+pty|pty\.(spawn|fork|openpty)" && deny "terminal emulation around git-publish.sh"
+# Claude in Chrome guard state (${TMPDIR:-/tmp}/claude-chrome-guard/): only the chrome hooks write it; a forged file could
+# grant write-gate confirmations or reset the navigate host lock. Any command naming it (full name claude-chrome-guard,
+# or a glob that could expand to it) is denied, except a lone grep or rg.
+[ "$PLAIN_SEARCH" = 0 ] && ns "claude-chrome-guard|claude-chr[^[:space:]/]*[*?[{]|claude-[^[:space:]/]*[*?[{][^[:space:]/]*guard" && deny "Claude in Chrome guard state is protected; only the chrome hooks write it"
 
 # Protected config: writing is denied here; reading stays governed by the rules below.
 HOMEP='(~|\$HOME|\$\{HOME\}|/(Users|home)/[^/[:space:]"'"'"']+|/root)'
