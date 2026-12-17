@@ -67,6 +67,13 @@ WEB_TOOLS = {'mcp__fetch__fetch', 'mcp__firecrawl__firecrawl_scrape', 'mcp__fire
 WEB_AGENTS = {'web-scraper': WEB_TOOLS}
 WEB_DENIED = ('mcp__firecrawl__firecrawl_crawl', 'mcp__firecrawl__firecrawl_extract')
 WEB_MATCHER = 'mcp__(.*([Ff][Ii][Rr][Ee][Cc][Rr][Aa][Ww][Ll]|[Pp][Ll][Aa][Yy][Ww][Rr][Ii][Gg][Hh][Tt]-[Ww][Ee][Bb]).*|[Ff][Ee][Tt][Cc][Hh]__.*)'
+CHROME_TOOLS = {'mcp__claude-in-chrome__' + n for n in (
+    'tabs_context_mcp', 'tabs_create_mcp', 'tabs_close_mcp', 'navigate', 'computer', 'read_page', 'get_page_text', 'find',
+    'form_input', 'javascript_tool', 'read_console_messages', 'read_network_requests', 'gif_creator', 'resize_window',
+)}
+CHROME_AGENTS = {'chrome-operator': CHROME_TOOLS}
+CHROME_MATCHER = 'mcp__claude-in-chrome__.*'
+CHROME_FORBIDDEN_TOOLS = ('Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'MultiEdit', 'NotebookEdit')
 MODELS = {'haiku', 'sonnet', 'opus'}
 EFFORTS = {'low', 'medium', 'high', 'xhigh', 'max'}
 errors, warnings = [], []
@@ -129,10 +136,13 @@ for f in agents:
     web = {t for t in listed if t.startswith(('mcp__fetch__', 'mcp__playwright-web__', 'mcp__firecrawl__'))}
     if web != WEB_AGENTS.get(f[:-3], set()):
         errors.append('%s: web tools must be exactly %s' % (f, 'the web-scraper set' if f[:-3] in WEB_AGENTS else 'none (web-scraper only)'))
+    chrome = {t for t in listed if t.startswith('mcp__claude-in-chrome__')}
+    if chrome != CHROME_AGENTS.get(f[:-3], set()):
+        errors.append('%s: Claude in Chrome tools must be exactly %s' % (f, 'the chrome-operator set' if f[:-3] in CHROME_AGENTS else 'none (chrome-operator only)'))
     if 'mcpServers' in d:
         errors.append('%s: mcpServers frontmatter is not allowed' % f)
     for t in listed:
-        if t in PLAYWRIGHT_ALLOWED or t in CONTEXT7_TOOLS or t in FIGMA_TOOLS or t in WEB_TOOLS or t == 'ReadMcpResourceTool':
+        if t in PLAYWRIGHT_ALLOWED or t in CONTEXT7_TOOLS or t in FIGMA_TOOLS or t in WEB_TOOLS or t in CHROME_TOOLS or t == 'ReadMcpResourceTool':
             pass
         elif t in SERENA_TOOLS:
             if f[:-3] not in SERENA_AGENTS:
@@ -178,6 +188,17 @@ for f in agents:
             errors.append('%s: tools must not include Read, Grep, Glob, Bash, Edit, MultiEdit or NotebookEdit' % f)
     elif registers_scrape:
         errors.append('%s: scrape-agent-write.sh is only for web-scraper' % f)
+    registers_chrome = any(h.get('command', '').endswith('/chrome-agent-state.sh') for ev in (d.get('hooks') or {}).values() for group in ev for h in group.get('hooks', []))
+    if f == 'chrome-operator.md':
+        if not any(group.get('matcher') == CHROME_MATCHER and any(h.get('command', '').endswith('/chrome-agent-state.sh') for h in group.get('hooks', [])) for group in (d.get('hooks') or {}).get('PostToolUse', [])):
+            errors.append('%s: frontmatter hooks must register chrome-agent-state.sh as a PostToolUse hook with matcher %s' % (f, CHROME_MATCHER))
+        if not listed or any(t in CHROME_FORBIDDEN_TOOLS for t in listed):
+            errors.append('%s: tools must be an explicit list without %s' % (f, ', '.join(CHROME_FORBIDDEN_TOOLS)))
+        for t in listed:
+            if t not in CHROME_TOOLS:
+                errors.append('%s: tool %s is not a Claude in Chrome tool (chrome-operator holds only those)' % (f, t))
+    elif registers_chrome:
+        errors.append('%s: chrome-agent-state.sh is only for chrome-operator' % f)
     if f != 'orchestrator.md' and 'Final report' not in body:
         errors.append('%s: no output contract' % f)
 
@@ -228,6 +249,8 @@ if os.path.isfile(sp):
     for mt in (FIGMA_MATCHER, RESOURCE_MATCHER):
         if not any(g.get('matcher') == mt and any(h.get('command', '').endswith('/guard-mcp-figma.sh') for h in g.get('hooks', [])) for g in pre):
             errors.append('settings.managed.json: guard-mcp-figma.sh not registered with matcher ' + mt)
+    if not any(g.get('matcher') == CHROME_MATCHER and any(h.get('command', '').endswith('/guard-mcp-chrome.sh') for h in g.get('hooks', [])) for g in pre):
+        errors.append('settings.managed.json: guard-mcp-chrome.sh not registered with matcher ' + CHROME_MATCHER)
     if not any(g.get('matcher') == WEB_MATCHER and any(h.get('command', '').endswith('/guard-mcp-web.sh') for h in g.get('hooks', [])) for g in pre):
         errors.append('settings.managed.json: guard-mcp-web.sh not registered with matcher ' + WEB_MATCHER + ' (guard-mcp-playwright.sh relies on it for playwright-web)')
     aws_idx = [i for i, g in enumerate(pre) if g.get('matcher') == 'Bash' and any(h.get('command', '').endswith('/guard-aws.sh') for h in g.get('hooks', []))]
@@ -290,6 +313,24 @@ else:
         errors.append('hooks/guard-mcp-web.sh: allowlist differs from WEB_TOOLS')
 if not os.path.isfile(ROOT + '/hooks/scrape-agent-write.sh'):
     errors.append('hooks/scrape-agent-write.sh missing')
+for hn in ('guard-mcp-chrome.sh', 'chrome-agent-state.sh'):
+    if not os.path.isfile('%s/hooks/%s' % (ROOT, hn)):
+        errors.append('hooks/%s missing' % hn)
+hp = ROOT + '/hooks/guard-mcp-chrome.sh'
+if os.path.isfile(hp):
+    m = re.search(r'^case "\$S" in\n.*?^\s*(tabs_context_mcp\|[a-z_|]+)\)\s*;;', re.sub(r'\|\\\n\s*', '|', open(hp, encoding='utf-8').read()), re.M | re.S)
+    if not m or {'mcp__claude-in-chrome__' + n for n in m.group(1).split('|')} != CHROME_TOOLS:
+        errors.append('hooks/guard-mcp-chrome.sh: allowlist differs from CHROME_TOOLS')
+    sp = ROOT + '/settings.managed.json'
+    registered = os.path.isfile(sp) and any(
+        g.get('matcher') == CHROME_MATCHER and any(h.get('command', '').endswith('/guard-mcp-chrome.sh') for h in g.get('hooks', []))
+        for g in json.load(open(sp, encoding='utf-8')).get('hooks', {}).get('PreToolUse', []))
+    pwp = ROOT + '/hooks/guard-mcp-playwright.sh'
+    carve = os.path.isfile(pwp) and re.search(r'^case "\$TOOL" in mcp__claude-in-chrome__\*\) exit 0 ;; esac', open(pwp, encoding='utf-8').read(), re.M)
+    if carve and not registered:
+        errors.append('hooks/guard-mcp-playwright.sh: carves out mcp__claude-in-chrome__* but guard-mcp-chrome.sh is not registered globally with matcher ' + CHROME_MATCHER)
+    if registered and not carve:
+        errors.append('hooks/guard-mcp-playwright.sh: lacks the mcp__claude-in-chrome__* carve-out (the __browser_ matcher would deny browser_batch before guard-mcp-chrome.sh judges it)')
 
 skills = sorted(os.listdir(ROOT + '/skills'))
 for s in skills:

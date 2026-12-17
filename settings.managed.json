@@ -268,6 +268,15 @@
         ]
       },
       {
+        "matcher": "mcp__claude-in-chrome__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/guard-mcp-chrome.sh"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__.*[Cc][Oo][Nn][Tt][Ee][Xx][Tt]7.*",
         "hooks": [
           {

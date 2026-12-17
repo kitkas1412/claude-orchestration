@@ -36,7 +36,7 @@ bash install.sh --project <repo> [--set-agent]
 
 `<repo>` must be the root of a git work tree. Then review and commit `.claude/` (and any `CLAUDE.md` change) yourself. This repository has no committed export; generate it with `bash install.sh --project .` and commit it yourself. Because `.claude/**` is a policy path (see "Optional git automation"), `git-publish.sh merge` refuses that commit, so merge it manually, and `pr` needs the `ci` opt-in.
 
-- Exported into `<repo>/.claude/`: `agents/`, `skills/` (including the vendored third-party skills), the hooks `guard-bash.sh`, `guard-write.sh`, `readonly-bash.sh`, `stop-verify-reminder.sh`, `filter-test-output.sh`, `guard-mcp-serena.sh`, `guard-mcp-playwright.sh`, `guard-mcp-context7.sh`, `guard-mcp-figma.sh`, `guard-aws.sh`, `aws-agent-bash.sh`, `guard-mcp-web.sh` and `scrape-agent-write.sh`, `rules/orchestration.md` (the preamble, `project/rules-preamble.md`), `rules/orchestration-global.md` (the global rules from this repository's `CLAUDE.md`), `ORCHESTRATION.md`, `settings.json` and `.orchestration-manifest`.
+- Exported into `<repo>/.claude/`: `agents/`, `skills/` (including the vendored third-party skills), the hooks `guard-bash.sh`, `guard-write.sh`, `readonly-bash.sh`, `stop-verify-reminder.sh`, `filter-test-output.sh`, `guard-mcp-serena.sh`, `guard-mcp-playwright.sh`, `guard-mcp-context7.sh`, `guard-mcp-figma.sh`, `guard-aws.sh`, `aws-agent-bash.sh`, `guard-mcp-web.sh`, `scrape-agent-write.sh`, `guard-mcp-chrome.sh` and `chrome-agent-state.sh`, `rules/orchestration.md` (the preamble, `project/rules-preamble.md`), `rules/orchestration-global.md` (the global rules from this repository's `CLAUDE.md`), `ORCHESTRATION.md`, `settings.json` and `.orchestration-manifest`.
 - The global install adds `"claudeMdExcludes": ["**/.claude/rules/orchestration-global.md"]` to `~/.claude/settings.json`, so a local session loads the global rules once, from `~/.claude/CLAUDE.md`. The export strips that setting, because cloud sessions do not read `~/.claude` and still need `orchestration-global.md`.
 - Limits: the glob excludes any file named `orchestration-global.md` in any project. It assumes `~/.claude/CLAUDE.md` holds the global rules; after a partial install without it, local sessions get no global rules. The settings merge takes `claudeMdExcludes` from `settings.managed.json`, so it replaces any existing user value for that key.
 - The hooks in `settings.json` run from `"$CLAUDE_PROJECT_DIR"/.claude/hooks/`. The export leaves out the model and `defaultMode`.
@@ -409,6 +409,43 @@ Known limits (defense in depth, not a sandbox):
 - If the main session does not run as the orchestrator agent, it can call the allowed tools once the servers are registered. The hook checks the arguments, not which agent calls.
 - Uninstall: see "Roll back". The hooks and deny entries stay in `~/.claude/settings.json` until you delete them by hand.
 
+## Claude in Chrome (optional)
+
+`chrome-operator` (sonnet) drives your real Chrome through the Claude in Chrome extension. It is optional: `install.sh` installs the agent and hooks, but you set up the extension yourself. It has only the 14 `mcp__claude-in-chrome__*` tools (no Bash, Read, Write or Edit). Briefs carry `MODE: INSPECT|LOCAL-DEBUG|RECORD`, `TARGET`, `LOGIN-READ: yes|no`, `GOAL`, `MAX-PAGES` (default 20) and `OUTPUT`.
+
+- INSPECT reads http(s) pages on one external host in `TARGET` (localhost only before the first external navigate), logged-in pages included when `LOGIN-READ: yes`; it clicks and types nothing.
+- LOCAL-DEBUG interacts with localhost, 127.0.0.1 and [::1] apps and reads their console and network.
+- RECORD makes GIFs of localhost flows.
+
+Setup (you do this; project settings cannot enable it):
+
+1. Use Chrome or Edge with the Claude in Chrome extension (version 1.0.36 or later), signed in to the same claude.ai account as Claude Code. It needs a Pro, Max, Team or Enterprise plan; it does not work with API key auth, Bedrock or Vertex, or WSL.
+2. Start Claude Code with `claude --chrome`, or run `/chrome` in a session.
+3. If the agent reports that the extension is not connected (`/chrome` shows "No browsers are connected"), open Chrome with the extension signed in and run `/chrome` -> Reconnect.
+
+Source: https://code.claude.com/docs/en/chrome
+
+Layers:
+
+1. `hooks/guard-mcp-chrome.sh` is a global `PreToolUse` hook on `mcp__claude-in-chrome__.*`. A plain session without an agent (`claude --chrome`) is not affected by it; `guard-mcp-playwright.sh` skips `mcp__claude-in-chrome__*` (this guard judges it), so `browser_batch` works there. The orchestrator and every other agent are denied all Chrome tools. For `chrome-operator` it denies `browser_batch`, `file_upload`, `upload_image`, `switch_browser`, `list_connected_browsers`, `select_browser` and unknown tools or arguments.
+2. Every tool with a `tabId` needs a known tab: one listed by the agent's latest `tabs_context_mcp` or created with `tabs_create_mcp`. Reads (`navigate` to lowercase `http`/`https`, at most 2048 characters with a query of at most 256, no userinfo; loopback hosts are never host-locked and are allowed until the run's first external navigate, and the first non-loopback host becomes the run's only external host; the lock key is the exact host plus a non-default port, so `example.com:8443` differs from `example.com` and subdomains differ; host plus port at most 260 characters, path, query and fragment at most 512; this limits where navigate URLs can carry read data; `read_page`, `get_page_text`, `find`, screenshot, scroll, zoom, hover, wait, `resize_window`) pass on a known tab on any site. `tabs_close_mcp` passes on any known tab.
+3. Writes (clicks, typing, keys, drag, `form_input`, `javascript_tool`, `gif_creator`, console and network reads, `save_to_disk`) pass only on a known tab whose URL a `tabs_context_mcp` call confirmed as localhost, 127.0.0.1 or [::1] within 10 seconds. One confirmation allows one write, a future timestamp is denied, and `navigate` drops the tab's confirmation. Denials exit 2 with `BLOCKED by guard-mcp-chrome: ...`. The guard also splits the mode per run: once the run has navigated to an external host, all write-gated tools and loopback navigation are denied; once it has used a write-gated tool on loopback, navigation to an external host is denied. A run is either external read (INSPECT) or local interact (LOCAL-DEBUG, RECORD); loopback reads before the first external visit are fine.
+4. `hooks/chrome-agent-state.sh` is a per-agent `PostToolUse` hook that records the agent's known tabs and confirmations in `${TMPDIR:-/tmp}/claude-chrome-guard/<session_id>-<agent_id|main>.json` (directory mode 700, file mode 600). `guard-write.sh` and `guard-bash.sh` protect that directory by best-effort name match (`claude-chrome-guard`, also in glob forms): they deny agent writes and commands that touch it. `guard-bash.sh` also blocks reading it (except a lone `grep` or `rg`), so inspect it from your own terminal. Both Chrome hooks are exported with `install.sh --project`.
+5. Each session sees only its own MCP tab group; the agent never touches your other tabs. No `permissions.deny` entries are added for Chrome. "One `chrome-operator` at a time" is an orchestrator rule, not an enforced layer; one run covers one external site, so another site, or mixing external reading with local interaction, needs a new run.
+
+Known limits (defense in depth, not a sandbox):
+
+- A localhost app that calls real APIs with real credentials can still cause real effects.
+- `javascript_tool` stays enabled on localhost only. A script on a localhost page can send credentialed requests to sites you are logged into (CSRF) or navigate away; use it only on trusted local apps.
+- Data can leave through `navigate` URLs to the run's one external host; they are only length-capped (512 characters after the host). An open redirect on the locked external host itself can still forward data.
+- Processes running as your user can forge or delete the guard state; the protection by `guard-write.sh` and `guard-bash.sh` is best-effort name matching.
+- A user-registered MCP server named exactly `claude-in-chrome` bypasses the Playwright guard's checks for plain sessions (the `guard-mcp-playwright.sh` carve-out); do not register other servers under that name.
+- A page that navigates itself within the 10-second window can turn a confirmed tab into another site.
+- The confirmation and the write are separate calls: if the agent runs `tabs_context_mcp` in parallel with `navigate` or another call, the check can race (TOCTOU). The agent prompt requires `tabs_context_mcp` on its own right before each write; the hook cannot enforce that.
+- Prompt injection in page content can steer what the agent reads.
+- Screenshots and GIFs of logged-in pages may contain personal data.
+- The guard relies on `agent_type` in the hook input to tell `chrome-operator` from other callers. Not verified: whether a main session started as orchestrator sends `agent_type` to hooks. After `bash install.sh`, check it by asking the orchestrator session to call a Chrome tool; it should be blocked.
+
 ## Optional browser verification
 
 The `browser-verification` skill lets `ui-ux-engineer` look at a locally served page. When the Playwright MCP server above is registered, the skill uses it first for navigation, snapshots, screenshots, console and interaction. `playwright-cli` remains for the checks that need page JavaScript evaluation (reduced motion, WebGL renderer, frame rate) and as the fallback when the MCP tools are absent. It needs `playwright-cli`, which you install yourself and `install.sh` does not: `brew install playwright-cli`, then `brew pin playwright-cli`. Without it, and without the MCP server, the agent reports that the UI was not rendered.
@@ -506,7 +543,7 @@ apps/web/.env.local
 | `CLAUDE.md` | `~/.claude/CLAUDE.md` | Global rules |
 | `ORCHESTRATION.md` | `~/.claude/ORCHESTRATION.md` | Operating manual |
 | `agents/` | `~/.claude/agents/` | Orchestrator and subagents |
-| `hooks/` | `~/.claude/hooks/` | Safety hooks (including `guard-aws.sh`, `aws-agent-bash.sh`, `guard-mcp-web.sh` and `scrape-agent-write.sh`) |
+| `hooks/` | `~/.claude/hooks/` | Safety hooks (including `guard-aws.sh`, `aws-agent-bash.sh`, `guard-mcp-web.sh`, `scrape-agent-write.sh`, `guard-mcp-chrome.sh` and `chrome-agent-state.sh`) |
 | `skills/` | `~/.claude/skills/` | Custom skills |
 | `third_party/skills/` | `~/.claude/skills/` | Reviewed copies of external skills |
 | `third_party/licenses/` | Not installed | Licenses for those skills |

@@ -76,7 +76,7 @@ assert "exists: hooks/guard-mcp-serena.sh" test -f "$C/hooks/guard-mcp-serena.sh
 assert "executable: guard-mcp-serena.sh" test -x "$C/hooks/guard-mcp-serena.sh"
 assert "PreToolUse entry matches serena tools and runs the hook via CLAUDE_PROJECT_DIR" \
   jq -e '[.hooks.PreToolUse[] | select(.matcher == "mcp__.*[Ss][Ee][Rr][Ee][Nn][Aa].*") | .hooks[].command | select(contains("hooks/guard-mcp-serena.sh") and contains("$CLAUDE_PROJECT_DIR"))] | length == 1' "$C/settings.json"
-eq "PreToolUse has 10 entries" 10 "$(jq '.hooks.PreToolUse | length' "$C/settings.json")"
+eq "PreToolUse has 11 entries" 11 "$(jq '.hooks.PreToolUse | length' "$C/settings.json")"
 assert "exists: hooks/guard-mcp-context7.sh" test -f "$C/hooks/guard-mcp-context7.sh"
 assert "executable: guard-mcp-context7.sh" test -x "$C/hooks/guard-mcp-context7.sh"
 assert "PreToolUse entry matches context7 tools and runs the hook via CLAUDE_PROJECT_DIR" \
@@ -117,6 +117,20 @@ assert "PreToolUse entry matches web tools and runs guard-mcp-web.sh via CLAUDE_
   jq -e '[.hooks.PreToolUse[] | select(.matcher | contains("[Ff][Ii][Rr][Ee][Cc][Rr][Aa][Ww][Ll]")) | .hooks[].command | select(contains("hooks/guard-mcp-web.sh") and contains("$CLAUDE_PROJECT_DIR"))] | length == 1' "$C/settings.json"
 eq "exported guard-mcp-web denies the metadata address" 2 "$(run_guard "$A" guard-mcp-web.sh '{"tool_name":"mcp__fetch__fetch","tool_input":{"url":"http://169.254.169.254/"}}')"
 eq "exported guard-mcp-web allows a public URL" 0 "$(run_guard "$A" guard-mcp-web.sh '{"tool_name":"mcp__fetch__fetch","tool_input":{"url":"https://example.com/"}}')"
+for h in guard-mcp-chrome chrome-agent-state; do
+  assert "exists: hooks/$h.sh" test -f "$C/hooks/$h.sh"
+  assert "executable: $h.sh" test -x "$C/hooks/$h.sh"
+done
+assert "PreToolUse entry matches chrome tools and runs guard-mcp-chrome.sh via CLAUDE_PROJECT_DIR" \
+  jq -e '[.hooks.PreToolUse[] | select(.matcher == "mcp__claude-in-chrome__.*") | .hooks[].command | select(contains("hooks/guard-mcp-chrome.sh") and contains("$CLAUDE_PROJECT_DIR"))] | length == 1' "$C/settings.json"
+assert "exists: agents/chrome-operator.md" test -f "$C/agents/chrome-operator.md"
+assert "chrome-operator frontmatter hook command rewritten to CLAUDE_PROJECT_DIR" \
+  grep -qF "command: '\"\$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-agent-state.sh'" "$C/agents/chrome-operator.md"
+assert_not "chrome-operator has no user-level \$HOME hook path left" grep -q 'HOME/\.claude/hooks' "$C/agents/chrome-operator.md"
+eq "exported guard-mcp-chrome denies another agent" 2 "$(run_guard "$A" guard-mcp-chrome.sh '{"tool_name":"mcp__claude-in-chrome__navigate","agent_type":"orchestrator","tool_input":{"url":"http://localhost/"}}')"
+eq "exported guard-mcp-chrome denies browser_batch for chrome-operator" 2 "$(run_guard "$A" guard-mcp-chrome.sh '{"tool_name":"mcp__claude-in-chrome__browser_batch","agent_type":"chrome-operator","tool_input":{}}')"
+eq "exported guard-mcp-chrome allows tabs_context_mcp for chrome-operator" 0 "$(run_guard "$A" guard-mcp-chrome.sh '{"tool_name":"mcp__claude-in-chrome__tabs_context_mcp","agent_type":"chrome-operator","tool_input":{}}')"
+eq "exported guard-mcp-playwright leaves Claude in Chrome tools to guard-mcp-chrome" 0 "$(run_guard "$A" guard-mcp-playwright.sh '{"tool_name":"mcp__claude-in-chrome__browser_batch","tool_input":{}}')"
 eq "no git-publish.sh under .claude" "" "$(find "$C" -name 'git-publish.sh' | head -1)"
 assert_not "no apple-design" test -e "$C/skills/apple-design"
 eq "no backup dir created in HOME by test (no .claude/backup)" "" "$(find "$C" -iname '*backup*' | head -1)"
