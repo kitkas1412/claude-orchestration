@@ -14,6 +14,9 @@ TOOL=$(printf '%s' "$INPUT" | jq -r 'if (.tool_name | type) == "string" then .to
 # This exit 0 relies on guard-mcp-web.sh being registered globally for mcp__playwright-web__* (lint asserts it).
 # Exact, case-sensitive prefix: playwright-webX, playwright-web2 and playwright are not carved out.
 case "$TOOL" in mcp__playwright-web__*) exit 0 ;; esac
+# Carve-out: Claude in Chrome tools (e.g. mcp__claude-in-chrome__browser_batch, routed here by the "__browser_" matcher) are
+# judged by guard-mcp-chrome.sh, registered globally with matcher mcp__claude-in-chrome__.*. Exact, case-sensitive prefix.
+case "$TOOL" in mcp__claude-in-chrome__*) exit 0 ;; esac
 
 deny() {
   echo "BLOCKED by guard-mcp-playwright: $1 ($TOOL). Do not retry or work around this. Report it to the orchestrator or ask the user." >&2

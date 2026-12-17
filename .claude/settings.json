@@ -315,6 +315,15 @@
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-mcp-web.sh"
           }
         ]
+      },
+      {
+        "matcher": "mcp__claude-in-chrome__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-mcp-chrome.sh"
+          }
+        ]
       }
     ]
   }
